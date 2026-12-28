@@ -40,6 +40,48 @@ def prune(data: dict) -> dict:
     return {k: v for k, v in data.items() if v >= cutoff}
 
 
+TRAFFIC_FILE = BASE / "traffic_usage.json"
+TRAFFIC_LIMIT = 1024 * 1024 * 1024
+
+
+def network_bytes() -> int:
+    total = 0
+    for line in Path("/proc/net/dev").read_text().splitlines()[2:]:
+        name, _, values = line.partition(":")
+        if name.strip() == "lo":
+            continue
+        fields = values.split()
+        total += int(fields[0]) + int(fields[8])
+    return total
+
+
+def traffic_used() -> int:
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    try:
+        state = json.loads(TRAFFIC_FILE.read_text())
+    except Exception:
+        state = {}
+    current = network_bytes()
+    if state.get("date") != today:
+        state = {"date": today, "last": current, "used": 0}
+    else:
+        last = int(state.get("last", current))
+        delta = current - last if current >= last else current
+        state["used"] = int(state.get("used", 0)) + delta
+        state["last"] = current
+    TRAFFIC_FILE.write_text(json.dumps(state))
+    return int(state["used"])
+
+
+async def traffic_loop() -> None:
+    while True:
+        try:
+            traffic_used()
+        except Exception:
+            pass
+        await asyncio.sleep(60)
+
+
 class HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         body = b"ok"
@@ -186,6 +228,7 @@ async def main() -> None:
         await client.start(phone=phone)
     me = await client.get_me()
     bot_enabled = {"on": True}
+    asyncio.create_task(traffic_loop())
     print(f"userbot started for user id {me.id}", flush=True)
 
     async def resolve_entity(spec):
@@ -233,12 +276,27 @@ async def main() -> None:
         bot_enabled["on"] = True
         await event.respond("✅ البوت خدام دابا.")
 
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\.جيغا$"))
+    async def on_traffic(event):
+        try:
+            used = traffic_used()
+        except Exception as exc:
+            await event.respond(f"ما قدرتش نحسب الترافيك ({type(exc).__name__}).")
+            return
+        remaining = max(TRAFFIC_LIMIT - used, 0)
+        await event.respond(
+            "📊 الترافيك التقريبي ديال اليوم\n"
+            f"Used: {used / 1024 / 1024:.1f} MB / 1024 MB\n"
+            f"Remaining: {remaining / 1024 / 1024:.1f} MB ({remaining / 1024 / 1024 / 1024:.2f} GB)\n"
+            "Reset: 00:00 UTC"
+        )
+
     COMMAND_CATEGORIES = {
         "مراقبة": "👀 أوامر المراقبة\n━━━━━━━━━━━━━━\n\n`.add @username`\nزيد شخص للائحة المراقبة.\n\n`.unwatch @username`\nحيد شخص من اللائحة.\n\n`.watchlist`\nشوف لائحة المراقبين، وكتبقى تتعدل كل 10 دقائق.\n\n`.admins @group`\nجبد روابط أدمنز كروب عام.\n\n`.groups @group`\nاللي تكلمو في مجموعة محددة في آخر 24 ساعة.\n\n`.groups -1001234567890`\nنفس الأمر باستعمال ID ديال الكروب.",
         "رسائل": "📜 أوامر الرسائل\n━━━━━━━━━━━━━━\n\n`.history @username @group`\nرسائل شخص من مجموعة.\n\n`.history @username @group\n15/11`\nنهار محدد.\n\n`.history @username @group\n15/11 20/11`\nمن نهار حتى نهار.\n\n`.historyall @username`\nرسائل شخص من الكروبات كاملين.\n\n`.historyall @username\n15/11`\nنهار محدد.\n\n`.chk @username`\nشحال كتب شخص في كل كروب عندك.",
         "بحث": "🔎 أوامر البحث\n━━━━━━━━━━━━━━\n\n`.addword كلمة`\nإضافة كلمة بحث.\n\n`.delword كلمة`\nحذف كلمة بحث.\n\n`.words`\nكلمات البحث والمستثنين.\n\n`.search كلمة\n10/12 20/12`\nالبحث بكلمة من نهار إلى نهار.\n\n`.searchall 10/12 20/12`\nالبحث بكل الكلمات.\n\n`.exclude @username`\nاستثناء شخص من البحث.\n\n`.include @username`\nإلغاء استثناء شخص.\n\n`.setgroup @groupusername`\nتحديد كروب البحث.\n\n`.group`\nالكروب المحدد.\n\n`.cleargroup`\nالبحث في كل الكروبات.\n\n`.count كلمة\n10/12 20/12`\nشحال تكررات الكلمة في كل نهار.\n\n`.dedup on` / `.dedup off`\nمنع تكرار نفس الشخص ونفس الرسالة.\n\n`.del 500`\nحذف آخر 500 رسالة من الشات الحالي.",
         "أرشيف": "🗂️ أوامر الأرشيف\n━━━━━━━━━━━━━━\n\n`.archive @username @group\n15/11`\nمجموعة أرشيف وحدة، وكل شخص عندو Topic ديالو فيها. جلب رسائلو من الكروب اللي اخترتي في نهار محدد، من القديم إلى الجديد. إلا نفس الشخص ونفس النهار ونفس الكروب ديجا مؤرشفين، ما كيتعاودش الأرشيف. كل رسالة فيها التاريخ والرابط والنص.",
-        "تحكم": "⚙️ أوامر التحكم\n━━━━━━━━━━━━━━\n\n`.تعطيل`\nتعطيل البوت.\n\n`.تشغيل`\nتشغيل البوت.\n\n`.اوامر`\nلائحة الأقسام.",
+        "تحكم": "⚙️ أوامر التحكم\n━━━━━━━━━━━━━━\n\n`.تعطيل`\nتعطيل البوت.\n\n`.تشغيل`\nتشغيل البوت.\n\n`.جيغا`\nشحال بقى من ترافيك اليوم، تقريبي.\n\n`.اوامر`\nلائحة الأقسام.",
     }
 
     @client.on(events.NewMessage(outgoing=True, pattern=r"^\.(?:اوامر|commands)(?:\s+(\S+))?$"))
@@ -1214,7 +1272,7 @@ async def main() -> None:
         title = getattr(chat, "title", "") or "بلا اسم"
         await client.send_message("me", f"💬 الكروب: {title}\nID: `{chat.id}`")
 
-    @client.on(events.NewMessage(outgoing=True, pattern=r"^\.(?:تعطيل|تشغيل|اوامر|admins|watch|add|unwatch|watchlist|groups|history|historyall|chk|addword|delword|words|exclude|include|setgroup|group|cleargroup|search|searchall|count|dedup|del|archive|أرشيف)(?:\s|$)"))
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\.(?:تعطيل|تشغيل|جيغا|اوامر|admins|watch|add|unwatch|watchlist|groups|history|historyall|chk|addword|delword|words|exclude|include|setgroup|group|cleargroup|search|searchall|count|dedup|del|archive|أرشيف)(?:\s|$)"))
     async def delete_command(event):
         import asyncio
         try:
