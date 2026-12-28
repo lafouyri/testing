@@ -984,24 +984,20 @@ async def main() -> None:
         try:
             group = await ensure_archive_group(archive_state)
             topic_id = await get_or_create_person_topic(archive_state, group, target, label)
-            header = await send_archive_message(
-                group, topic_id,
-                f"🗂️ أرشيف {label}\n💬 {chat_title}\n📅 {date_from.strftime('%d/%m/%Y')}\nمجموع الرسائل: {len(new_rows)}",
-            )
             entries = []
             for msg_date, link, text, msg_id in new_rows:
                 stamp = msg_date.astimezone(local_tz).strftime("%d/%m/%Y %H:%M:%S")
                 entries.append(f"📅 {stamp}\n{link}\n{text}")
             pages = [entries[i:i + 10] for i in range(0, len(entries), 10)]
+            header = await send_archive_message(
+                group, topic_id,
+                f"🗂️ أرشيف {label}\n💬 {chat_title}\n📅 {date_from.strftime('%d/%m/%Y')}\nعدد الصفحات: {len(pages)} (10 في كل صفحة)\nمجموع الرسائل: {len(new_rows)}",
+            )
             for page in pages:
                 page_text = (chr(10) * 2).join(page)
                 chunks = [page_text[i:i + 3500] for i in range(0, len(page_text), 3500)]
                 for chunk in chunks:
                     await send_archive_message(group, topic_id, chunk)
-            await send_archive_message(
-                group, topic_id,
-                f"عدد الصفحات: {len(pages)} (10 في كل صفحة)\nمجموع الرسائل: {len(new_rows)}",
-            )
             archive_state["archived"][archive_key] = {
                 "target_id": target.id, "chat_id": chat.id,
                 "day": date_from.strftime("%Y-%m-%d"), "label": label,
@@ -1117,24 +1113,20 @@ async def main() -> None:
             else:
                 new_rows = rows
             try:
-                header = await send_archive_message(
-                    group, topic_id,
-                    f"🗂️ أرشيف {label}\n💬 {chat_title}\n📅 {date_from.strftime('%d/%m/%Y')}\nمجموع الرسائل: {len(new_rows)}",
-                )
                 entries = []
                 for msg_date, link, text, msg_id in new_rows:
                     stamp = msg_date.astimezone(local_tz).strftime("%d/%m/%Y %H:%M:%S")
                     entries.append(f"📅 {stamp}\n{link}\n{text}")
                 pages = [entries[i:i + 10] for i in range(0, len(entries), 10)]
+                header = await send_archive_message(
+                    group, topic_id,
+                    f"🗂️ أرشيف {label}\n💬 {chat_title}\n📅 {date_from.strftime('%d/%m/%Y')}\nعدد الصفحات: {len(pages)} (10 في كل صفحة)\nمجموع الرسائل: {len(new_rows)}",
+                )
                 for page in pages:
                     page_text = (chr(10) * 2).join(page)
                     chunks = [page_text[i:i + 3500] for i in range(0, len(page_text), 3500)]
                     for chunk in chunks:
                         await send_archive_message(group, topic_id, chunk)
-                await send_archive_message(
-                    group, topic_id,
-                    f"عدد الصفحات: {len(pages)} (10 في كل صفحة)\nمجموع الرسائل: {len(new_rows)}",
-                )
             except Exception:
                 failed_groups += 1
                 continue
