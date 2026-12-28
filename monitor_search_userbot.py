@@ -953,12 +953,6 @@ async def main() -> None:
         archive_state = load_archive_state()
         archive_key = f"{target.id}|{chat.id}|{date_from.strftime('%Y-%m-%d')}"
         done = archive_state["archived"].get(archive_key)
-        if done:
-            link = ""
-            if archive_state.get("group_id") and done.get("topic_id") and done.get("header_id"):
-                link = f"\nhttps://t.me/c/{archive_state['group_id']}/{done['topic_id']}/{done['header_id']}"
-            await event.respond(f"✅ هاد النهار ديجا مؤرشف: {label} من {chat_title} ديال {date_from.strftime('%d/%m/%Y')}، ما عاودتش الكتابة.{link}")
-            return
         await event.respond(f"كنجبد رسائل {label} من {chat_title} ديال {date_from.strftime('%d/%m/%Y')}...")
         rows = []
         try:
@@ -968,20 +962,34 @@ async def main() -> None:
                 if msg.action is not None or not (date_from <= msg.date < date_to):
                     continue
                 link = f"https://t.me/{chat_username}/{msg.id}" if chat_username else f"https://t.me/c/{chat.id}/{msg.id}"
-                rows.append((msg.date, link, msg.message or "[media]"))
+                rows.append((msg.date, link, msg.message or "[media]", msg.id))
         except Exception as exc:
             await event.respond(f"ما قدرتش نجبد الرسائل من الكروب ({type(exc).__name__}).")
             return
         rows.sort(key=lambda item: item[0])
+        if done:
+            known_ids = set(done.get("msg_ids") or [])
+            if known_ids:
+                new_rows = [row for row in rows if row[3] not in known_ids]
+            else:
+                new_rows = rows[int(done.get("count") or 0):]
+            if not new_rows:
+                link = ""
+                if archive_state.get("group_id") and done.get("topic_id") and done.get("header_id"):
+                    link = f"\nhttps://t.me/c/{archive_state['group_id']}/{done['topic_id']}/{done['header_id']}"
+                await event.respond(f"✅ هاد النهار ديجا مؤرشف: {label} من {chat_title} ديال {date_from.strftime('%d/%m/%Y')}، ما عاودتش الكتابة.{link}")
+                return
+        else:
+            new_rows = rows
         try:
             group = await ensure_archive_group(archive_state)
             topic_id = await get_or_create_person_topic(archive_state, group, target, label)
             header = await send_archive_message(
                 group, topic_id,
-                f"🗂️ أرشيف {label}\n💬 {chat_title}\n📅 {date_from.strftime('%d/%m/%Y')}\nمجموع الرسائل: {len(rows)}",
+                f"🗂️ أرشيف {label}\n💬 {chat_title}\n📅 {date_from.strftime('%d/%m/%Y')}\nمجموع الرسائل: {len(new_rows)}",
             )
             entries = []
-            for msg_date, link, text in rows:
+            for msg_date, link, text, msg_id in new_rows:
                 stamp = msg_date.astimezone(local_tz).strftime("%d/%m/%Y %H:%M:%S")
                 entries.append(f"📅 {stamp}\n{link}\n{text}")
             pages = [entries[i:i + 10] for i in range(0, len(entries), 10)]
@@ -992,19 +1000,20 @@ async def main() -> None:
                     await send_archive_message(group, topic_id, chunk)
             await send_archive_message(
                 group, topic_id,
-                f"عدد الصفحات: {len(pages)} (10 في كل صفحة)\nمجموع الرسائل: {len(rows)}",
+                f"عدد الصفحات: {len(pages)} (10 في كل صفحة)\nمجموع الرسائل: {len(new_rows)}",
             )
             archive_state["archived"][archive_key] = {
                 "target_id": target.id, "chat_id": chat.id,
                 "day": date_from.strftime("%Y-%m-%d"), "label": label,
                 "topic_id": topic_id, "header_id": header.id, "count": len(rows),
+                "msg_ids": [row[3] for row in rows],
             }
             save_archive_state(archive_state)
         except Exception as exc:
             await event.respond(f"ما قدرتش نكمل الأرشيف ({type(exc).__name__}).")
             return
         topic_link = f"https://t.me/c/{group.id}/{topic_id}/{header.id}"
-        await event.respond(f"✅ ساليت. {len(rows)} رسالة في Topic أرشيف {label}:\n{topic_link}")
+        await event.respond(f"✅ ساليت. {len(new_rows)} رسالة في Topic أرشيف {label}:\n{topic_link}")
 
     @client.on(events.NewMessage(outgoing=True, pattern=r"^\.(?:archive|أرشيف)\s+(\S+)\s+(\S+)\s+(\d{1,2}/\d{1,2}(?:/\d{2,4})?)$"))
     async def on_archive_person_day(event):
@@ -1079,9 +1088,7 @@ async def main() -> None:
             chat_title = getattr(chat, "title", None) or str(chat.id)
             chat_username = getattr(chat, "username", None)
             archive_key = f"{target.id}|{chat.id}|{date_from.strftime('%Y-%m-%d')}"
-            if archive_state["archived"].get(archive_key):
-                skipped_groups += 1
-                continue
+            done = archive_state["archived"].get(archive_key)
             rows = []
             try:
                 async for msg in client.iter_messages(chat, from_user=target, limit=None, offset_date=date_to):
@@ -1090,7 +1097,7 @@ async def main() -> None:
                     if msg.action is not None or not (date_from <= msg.date < date_to):
                         continue
                     link = f"https://t.me/{chat_username}/{msg.id}" if chat_username else f"https://t.me/c/{chat.id}/{msg.id}"
-                    rows.append((msg.date, link, msg.message or "[media]"))
+                    rows.append((msg.date, link, msg.message or "[media]", msg.id))
             except Exception:
                 failed_groups += 1
                 continue
@@ -1098,13 +1105,24 @@ async def main() -> None:
                 empty_groups += 1
                 continue
             rows.sort(key=lambda item: item[0])
+            if done:
+                known_ids = set(done.get("msg_ids") or [])
+                if known_ids:
+                    new_rows = [row for row in rows if row[3] not in known_ids]
+                else:
+                    new_rows = rows[int(done.get("count") or 0):]
+                if not new_rows:
+                    skipped_groups += 1
+                    continue
+            else:
+                new_rows = rows
             try:
                 header = await send_archive_message(
                     group, topic_id,
-                    f"🗂️ أرشيف {label}\n💬 {chat_title}\n📅 {date_from.strftime('%d/%m/%Y')}\nمجموع الرسائل: {len(rows)}",
+                    f"🗂️ أرشيف {label}\n💬 {chat_title}\n📅 {date_from.strftime('%d/%m/%Y')}\nمجموع الرسائل: {len(new_rows)}",
                 )
                 entries = []
-                for msg_date, link, text in rows:
+                for msg_date, link, text, msg_id in new_rows:
                     stamp = msg_date.astimezone(local_tz).strftime("%d/%m/%Y %H:%M:%S")
                     entries.append(f"📅 {stamp}\n{link}\n{text}")
                 pages = [entries[i:i + 10] for i in range(0, len(entries), 10)]
@@ -1115,7 +1133,7 @@ async def main() -> None:
                         await send_archive_message(group, topic_id, chunk)
                 await send_archive_message(
                     group, topic_id,
-                    f"عدد الصفحات: {len(pages)} (10 في كل صفحة)\nمجموع الرسائل: {len(rows)}",
+                    f"عدد الصفحات: {len(pages)} (10 في كل صفحة)\nمجموع الرسائل: {len(new_rows)}",
                 )
             except Exception:
                 failed_groups += 1
@@ -1124,10 +1142,11 @@ async def main() -> None:
                 "target_id": target.id, "chat_id": chat.id,
                 "day": date_from.strftime("%Y-%m-%d"), "label": label,
                 "topic_id": topic_id, "header_id": header.id, "count": len(rows),
+                "msg_ids": [row[3] for row in rows],
             }
             save_archive_state(archive_state)
             archived_groups += 1
-            total_messages += len(rows)
+            total_messages += len(new_rows)
             topic_link = f"https://t.me/c/{group.id}/{topic_id}/{header.id}"
         summary = (
             f"✅ ساليت أرشيف {label} ديال {date_from.strftime('%d/%m/%Y')}.\n"
