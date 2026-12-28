@@ -930,7 +930,7 @@ async def main() -> None:
             local_tz = timezone.utc
         try:
             if day_spec.count("/") == 1:
-                day = datetime.strptime(day_spec, "%d/%m").replace(year=datetime.now(local_tz).year)
+                day = datetime.strptime(f"{day_spec}/{datetime.now(local_tz).year}", "%d/%m/%Y")
             else:
                 fmt = "%d/%m/%Y" if len(day_spec.rsplit("/", 1)[-1]) == 4 else "%d/%m/%y"
                 day = datetime.strptime(day_spec, fmt)
@@ -1022,7 +1022,7 @@ async def main() -> None:
             local_tz = timezone.utc
         try:
             if day_spec.count("/") == 1:
-                day = datetime.strptime(day_spec, "%d/%m").replace(year=datetime.now(local_tz).year)
+                day = datetime.strptime(f"{day_spec}/{datetime.now(local_tz).year}", "%d/%m/%Y")
             else:
                 fmt = "%d/%m/%Y" if len(day_spec.rsplit("/", 1)[-1]) == 4 else "%d/%m/%y"
                 day = datetime.strptime(day_spec, fmt)
