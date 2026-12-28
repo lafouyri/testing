@@ -1066,7 +1066,6 @@ async def main() -> None:
         if not chats:
             await event.respond(f"ما كاين حتى كروب مشترك مع {label}.")
             return
-        await event.respond(f"كنأرشف رسائل {label} من {len(chats)} كروب مشترك ديال {date_from.strftime('%d/%m/%Y')}...")
         archive_state = load_archive_state()
         archived_groups = 0
         skipped_groups = 0
