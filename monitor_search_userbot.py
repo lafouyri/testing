@@ -295,7 +295,7 @@ async def main() -> None:
         "مراقبة": "👀 أوامر المراقبة\n━━━━━━━━━━━━━━\n\n`.add @username`\nزيد شخص للائحة المراقبة.\n\n`.unwatch @username`\nحيد شخص من اللائحة.\n\n`.watchlist`\nشوف لائحة المراقبين، وكتبقى تتعدل كل 10 دقائق.\n\n`.admins @group`\nجبد روابط أدمنز كروب عام.\n\n`.groups @group`\nاللي تكلمو في مجموعة محددة في آخر 24 ساعة.\n\n`.groups -1001234567890`\nنفس الأمر باستعمال ID ديال الكروب.",
         "رسائل": "📜 أوامر الرسائل\n━━━━━━━━━━━━━━\n\n`.history @username @group`\nرسائل شخص من مجموعة.\n\n`.history @username @group\n15/11`\nنهار محدد.\n\n`.history @username @group\n15/11 20/11`\nمن نهار حتى نهار.\n\n`.historyall @username`\nرسائل شخص من الكروبات كاملين.\n\n`.historyall @username\n15/11`\nنهار محدد.\n\n`.chk @username`\nشحال كتب شخص في كل كروب عندك.",
         "بحث": "🔎 أوامر البحث\n━━━━━━━━━━━━━━\n\n`.addword كلمة`\nإضافة كلمة بحث.\n\n`.delword كلمة`\nحذف كلمة بحث.\n\n`.words`\nكلمات البحث والمستثنين.\n\n`.search كلمة\n10/12 20/12`\nالبحث بكلمة من نهار إلى نهار.\n\n`.searchall 10/12 20/12`\nالبحث بكل الكلمات.\n\n`.exclude @username`\nاستثناء شخص من البحث.\n\n`.include @username`\nإلغاء استثناء شخص.\n\n`.setgroup @groupusername`\nتحديد كروب البحث.\n\n`.group`\nالكروب المحدد.\n\n`.cleargroup`\nالبحث في كل الكروبات.\n\n`.count كلمة\n10/12 20/12`\nشحال تكررات الكلمة في كل نهار.\n\n`.dedup on` / `.dedup off`\nمنع تكرار نفس الشخص ونفس الرسالة.\n\n`.del 500`\nحذف آخر 500 رسالة من الشات الحالي.",
-        "أرشيف": "🗂️ أوامر الأرشيف\n━━━━━━━━━━━━━━\n\n`.archive @username @group\n15/11`\nمجموعة أرشيف وحدة، وكل شخص عندو Topic ديالو فيها. جلب رسائلو من الكروب اللي اخترتي في نهار محدد، من القديم إلى الجديد. إلا نفس الشخص ونفس النهار ونفس الكروب ديجا مؤرشفين، ما كيتعاودش الأرشيف. كل رسالة فيها التاريخ والرابط والنص.",
+        "أرشيف": "🗂️ أوامر الأرشيف\n━━━━━━━━━━━━━━\n\n`.archive @username @group\n15/11`\nمجموعة أرشيف وحدة، وكل شخص عندو Topic ديالو فيها. جلب رسائلو من الكروب اللي اخترتي في نهار محدد، من القديم إلى الجديد. إلا نفس الشخص ونفس النهار ونفس الكروب ديجا مؤرشفين، ما كيتعاودش الأرشيف. كل رسالة فيها التاريخ والرابط والنص.\n\n`.archiveall @username\n15/11`\nأرشيف رسائل شخص من الكروبات المشتركة كاملين في نهار محدد، كل كروب بوحدو في Topic ديال الشخص. الكروبات الخاويين ما كيتكتبوش، واللي ديجا مؤرشفين ما كيتعاودوش.",
         "تحكم": "⚙️ أوامر التحكم\n━━━━━━━━━━━━━━\n\n`.تعطيل`\nتعطيل البوت.\n\n`.تشغيل`\nتشغيل البوت.\n\n`.جيغا`\nشحال بقى من ترافيك اليوم، تقريبي.\n\n`.اوامر`\nلائحة الأقسام.",
     }
 
@@ -1011,6 +1011,141 @@ async def main() -> None:
         async with archive_lock:
             await archive_person_day(event)
 
+    async def archive_person_common_groups(event):
+        if not bot_enabled["on"]:
+            return
+        target_spec, day_spec = event.pattern_match.groups()
+        try:
+            from zoneinfo import ZoneInfo
+            local_tz = ZoneInfo("Africa/Casablanca")
+        except Exception:
+            local_tz = timezone.utc
+        try:
+            if day_spec.count("/") == 1:
+                day = datetime.strptime(day_spec, "%d/%m").replace(year=datetime.now(local_tz).year)
+            else:
+                fmt = "%d/%m/%Y" if len(day_spec.rsplit("/", 1)[-1]) == 4 else "%d/%m/%y"
+                day = datetime.strptime(day_spec, fmt)
+            date_from = day.replace(tzinfo=local_tz)
+            date_to = date_from + timedelta(days=1)
+        except Exception:
+            await event.respond("التاريخ غلط. مثال: `.archiveall @username 15/11`")
+            return
+        spec = int(target_spec) if target_spec.lstrip("-").isdigit() else target_spec
+        try:
+            target = await resolve_entity(spec)
+        except Exception as exc:
+            await event.respond(f"ما لقيتش الشخص ({type(exc).__name__}).")
+            return
+        label = f"@{target.username}" if getattr(target, "username", None) else target_spec
+        chats = []
+        seen = set()
+        max_id = 0
+        try:
+            while True:
+                common = await client(functions.messages.GetCommonChatsRequest(
+                    user_id=target, max_id=max_id, limit=100,
+                ))
+                new = [chat for chat in common.chats if chat.id not in seen]
+                if not new:
+                    break
+                for chat in new:
+                    seen.add(chat.id)
+                    chats.append(chat)
+                if len(common.chats) < 100:
+                    break
+                max_id = common.chats[-1].id
+        except Exception as exc:
+            await event.respond(f"ما قدرتش نجبد الكروبات المشتركة ({type(exc).__name__}).")
+            return
+        if not chats:
+            await event.respond(f"ما كاين حتى كروب مشترك مع {label}.")
+            return
+        await event.respond(f"كنأرشف رسائل {label} من {len(chats)} كروب مشترك ديال {date_from.strftime('%d/%m/%Y')}...")
+        archive_state = load_archive_state()
+        archived_groups = 0
+        skipped_groups = 0
+        empty_groups = 0
+        failed_groups = 0
+        total_messages = 0
+        topic_link = ""
+        try:
+            group = await ensure_archive_group(archive_state)
+            topic_id = await get_or_create_person_topic(archive_state, group, target, label)
+        except Exception as exc:
+            await event.respond(f"ما قدرتش نكمل الأرشيف ({type(exc).__name__}).")
+            return
+        for chat in chats:
+            chat_title = getattr(chat, "title", None) or str(chat.id)
+            chat_username = getattr(chat, "username", None)
+            archive_key = f"{target.id}|{chat.id}|{date_from.strftime('%Y-%m-%d')}"
+            if archive_state["archived"].get(archive_key):
+                skipped_groups += 1
+                continue
+            rows = []
+            try:
+                async for msg in client.iter_messages(chat, from_user=target, limit=None, offset_date=date_to):
+                    if msg.date < date_from:
+                        break
+                    if msg.action is not None or not (date_from <= msg.date < date_to):
+                        continue
+                    link = f"https://t.me/{chat_username}/{msg.id}" if chat_username else f"https://t.me/c/{chat.id}/{msg.id}"
+                    rows.append((msg.date, link, msg.message or "[media]"))
+            except Exception:
+                failed_groups += 1
+                continue
+            if not rows:
+                empty_groups += 1
+                continue
+            rows.sort(key=lambda item: item[0])
+            try:
+                header = await send_archive_message(
+                    group, topic_id,
+                    f"🗂️ أرشيف {label}\n💬 {chat_title}\n📅 {date_from.strftime('%d/%m/%Y')}\nمجموع الرسائل: {len(rows)}",
+                )
+                entries = []
+                for msg_date, link, text in rows:
+                    stamp = msg_date.astimezone(local_tz).strftime("%d/%m/%Y %H:%M:%S")
+                    entries.append(f"📅 {stamp}\n{link}\n{text}")
+                pages = [entries[i:i + 10] for i in range(0, len(entries), 10)]
+                for page in pages:
+                    page_text = (chr(10) * 2).join(page)
+                    chunks = [page_text[i:i + 3500] for i in range(0, len(page_text), 3500)]
+                    for chunk in chunks:
+                        await send_archive_message(group, topic_id, chunk)
+                await send_archive_message(
+                    group, topic_id,
+                    f"عدد الصفحات: {len(pages)} (10 في كل صفحة)\nمجموع الرسائل: {len(rows)}",
+                )
+            except Exception:
+                failed_groups += 1
+                continue
+            archive_state["archived"][archive_key] = {
+                "target_id": target.id, "chat_id": chat.id,
+                "day": date_from.strftime("%Y-%m-%d"), "label": label,
+                "topic_id": topic_id, "header_id": header.id, "count": len(rows),
+            }
+            save_archive_state(archive_state)
+            archived_groups += 1
+            total_messages += len(rows)
+            topic_link = f"https://t.me/c/{group.id}/{topic_id}/{header.id}"
+        summary = (
+            f"✅ ساليت أرشيف {label} ديال {date_from.strftime('%d/%m/%Y')}.\n"
+            f"الكروبات المشتركة: {len(chats)}\n"
+            f"تأرشفو: {archived_groups} كروب، {total_messages} رسالة\n"
+            f"ديجا مؤرشفين: {skipped_groups}\n"
+            f"خاويين: {empty_groups}\n"
+            f"فشلو: {failed_groups}"
+        )
+        if topic_link:
+            summary += f"\n{topic_link}"
+        await event.respond(summary)
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\.archiveall\s+(\S+)\s+(\d{1,2}/\d{1,2}(?:/\d{2,4})?)$"))
+    async def on_archive_person_common_groups(event):
+        async with archive_lock:
+            await archive_person_common_groups(event)
+
     SEARCH_CONFIG_PATH = BASE / "search_userbot_config.json"
 
     def load_search_config():
@@ -1272,7 +1407,7 @@ async def main() -> None:
         title = getattr(chat, "title", "") or "بلا اسم"
         await client.send_message("me", f"💬 الكروب: {title}\nID: `{chat.id}`")
 
-    @client.on(events.NewMessage(outgoing=True, pattern=r"^\.(?:تعطيل|تشغيل|جيغا|اوامر|admins|watch|add|unwatch|watchlist|groups|history|historyall|chk|addword|delword|words|exclude|include|setgroup|group|cleargroup|search|searchall|count|dedup|del|archive|أرشيف)(?:\s|$)"))
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\.(?:تعطيل|تشغيل|جيغا|اوامر|admins|watch|add|unwatch|watchlist|groups|history|historyall|chk|addword|delword|words|exclude|include|setgroup|group|cleargroup|search|searchall|count|dedup|del|archiveall|archive|أرشيف)(?:\s|$)"))
     async def delete_command(event):
         import asyncio
         try:
