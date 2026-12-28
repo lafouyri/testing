@@ -1073,7 +1073,7 @@ async def main() -> None:
         empty_groups = 0
         failed_groups = 0
         total_messages = 0
-        topic_link = ""
+        archive_links = []
         try:
             group = await ensure_archive_group(archive_state)
             topic_id = await get_or_create_person_topic(archive_state, group, target, label)
@@ -1139,7 +1139,7 @@ async def main() -> None:
             save_archive_state(archive_state)
             archived_groups += 1
             total_messages += len(new_rows)
-            topic_link = f"https://t.me/c/{group.id}/{topic_id}/{header.id}"
+            archive_links.append(f"💬 {chat_title}: https://t.me/c/{group.id}/{topic_id}/{header.id}")
         summary = (
             f"✅ ساليت أرشيف {label} ديال {date_from.strftime('%d/%m/%Y')}.\n"
             f"الكروبات المشتركة: {len(chats)}\n"
@@ -1148,8 +1148,8 @@ async def main() -> None:
             f"خاويين: {empty_groups}\n"
             f"فشلو: {failed_groups}"
         )
-        if topic_link:
-            summary += f"\n{topic_link}"
+        if archive_links:
+            summary += "\n" + "\n".join(archive_links)
         await event.respond(summary)
 
     @client.on(events.NewMessage(outgoing=True, pattern=r"^\.archiveall\s+(\S+)\s+(\d{1,2}/\d{1,2}(?:/\d{2,4})?)$"))
