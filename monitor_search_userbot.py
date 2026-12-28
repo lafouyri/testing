@@ -103,9 +103,27 @@ async def main() -> None:
         session = StringSession(session_string) if session_string else SESSION
     except Exception as exc:
         raise RuntimeError(f"SESSION_INVALID length={len(session_string)}") from exc
-    client = TelegramClient(session, api_id, api_hash, proxy=proxy)
-    await client.connect()
-    authorized = await client.is_user_authorized()
+    print(f"SESSION_DC {getattr(session, 'dc_id', None)} PROXY_SET {proxy is not None}", flush=True)
+    client = TelegramClient(
+        session,
+        api_id,
+        api_hash,
+        proxy=proxy,
+        connection_retries=3,
+        retry_delay=2,
+        timeout=15,
+        request_retries=3,
+    )
+    print("CONNECTING", flush=True)
+    try:
+        await asyncio.wait_for(client.connect(), timeout=60)
+    except TimeoutError as exc:
+        raise RuntimeError("CONNECT_TIMEOUT") from exc
+    print("CONNECTED", flush=True)
+    try:
+        authorized = await asyncio.wait_for(client.is_user_authorized(), timeout=60)
+    except TimeoutError as exc:
+        raise RuntimeError("AUTHORIZATION_TIMEOUT") from exc
     print(f"SESSION_AUTHORIZED {authorized}", flush=True)
     if not authorized:
         if not phone:
