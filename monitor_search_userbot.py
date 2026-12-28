@@ -148,7 +148,9 @@ async def main() -> None:
     for label, connection, port in attempts:
         attempt_session = StringSession(session_string) if session_string else SESSION
         if session_string and port:
-            attempt_session.port = port
+            attempt_session.set_dc(
+                attempt_session.dc_id, attempt_session.server_address, port
+            )
         kwargs = {"connection": connection} if connection else {}
         candidate = TelegramClient(
             attempt_session,
