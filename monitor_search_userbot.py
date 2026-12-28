@@ -71,8 +71,8 @@ async def main() -> None:
         api_hash = API_HASH
         phone = None
     elif os.environ.get("TG_API_ID") and os.environ.get("TG_API_HASH"):
-        api_id = int(os.environ["TG_API_ID"])
-        api_hash = os.environ["TG_API_HASH"]
+        api_id = int(os.environ["TG_API_ID"].strip().strip("\"'"))
+        api_hash = os.environ["TG_API_HASH"].strip().strip("\"'")
         phone = os.environ.get("TG_PHONE") or None
     else:
         api_id = int(input("API_ID: ").strip())
@@ -94,10 +94,23 @@ async def main() -> None:
                 unquote(u.username) if u.username else None,
                 unquote(u.password) if u.password else None,
             )
-    session_string = os.environ.get("TG_SESSION_STRING") or SESSION_STRING
-    session = StringSession(session_string) if session_string else SESSION
+    session_string = os.environ.get("TG_SESSION_STRING") or SESSION_STRING or ""
+    session_string = "".join(str(session_string).split()).strip("\"'")
+    if session_string.startswith("TG_SESSION_STRING="):
+        session_string = session_string.split("=", 1)[1].strip("\"'")
+    print(f"SESSION_LENGTH {len(session_string)}", flush=True)
+    try:
+        session = StringSession(session_string) if session_string else SESSION
+    except Exception as exc:
+        raise RuntimeError(f"SESSION_INVALID length={len(session_string)}") from exc
     client = TelegramClient(session, api_id, api_hash, proxy=proxy)
-    await client.start(phone=phone)
+    await client.connect()
+    authorized = await client.is_user_authorized()
+    print(f"SESSION_AUTHORIZED {authorized}", flush=True)
+    if not authorized:
+        if not phone:
+            raise RuntimeError(f"SESSION_NOT_AUTHORIZED length={len(session_string)}")
+        await client.start(phone=phone)
     me = await client.get_me()
     bot_enabled = {"on": True}
     print(f"userbot started for user id {me.id}", flush=True)
