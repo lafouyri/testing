@@ -11,6 +11,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from telethon import TelegramClient, events, functions, types
+from telethon.network.connection.tcpfull import ConnectionTcpFull
+from telethon.network.connection.tcpobfuscated import ConnectionTcpObfuscated
 from telethon.sessions import StringSession
 
 BASE = Path(__file__).resolve().parent
@@ -103,28 +105,79 @@ async def main() -> None:
         session = StringSession(session_string) if session_string else SESSION
     except Exception as exc:
         raise RuntimeError(f"SESSION_INVALID length={len(session_string)}") from exc
-    print(f"SESSION_DC {getattr(session, 'dc_id', None)} PROXY_SET {proxy is not None}", flush=True)
-    client = TelegramClient(
-        session,
-        api_id,
-        api_hash,
-        proxy=proxy,
-        connection_retries=3,
-        retry_delay=2,
-        timeout=15,
-        request_retries=3,
+    server_address = getattr(session, "server_address", None)
+    server_port = getattr(session, "port", None)
+    print(
+        f"SESSION_DC {getattr(session, 'dc_id', None)} SERVER {server_address}:{server_port} PROXY_SET {proxy is not None}",
+        flush=True,
     )
-    print("CONNECTING", flush=True)
-    try:
-        await asyncio.wait_for(client.connect(), timeout=60)
-    except TimeoutError as exc:
-        raise RuntimeError("CONNECT_TIMEOUT") from exc
-    print("CONNECTED", flush=True)
-    try:
-        authorized = await asyncio.wait_for(client.is_user_authorized(), timeout=60)
-    except TimeoutError as exc:
-        raise RuntimeError("AUTHORIZATION_TIMEOUT") from exc
-    print(f"SESSION_AUTHORIZED {authorized}", flush=True)
+
+    async def net_test(host, port):
+        try:
+            _, writer = await asyncio.wait_for(asyncio.open_connection(host, port), timeout=8)
+            writer.close()
+            print(f"NET {host}:{port} OK", flush=True)
+        except Exception as exc:
+            print(f"NET {host}:{port} FAIL {type(exc).__name__}", flush=True)
+
+    if not proxy and server_address:
+        await asyncio.gather(
+            net_test(server_address, server_port or 443),
+            net_test(server_address, 80),
+            net_test("api.telegram.org", 443),
+            net_test("1.1.1.1", 443),
+        )
+    if proxy or not session_string:
+        attempts = [("DEFAULT", None, None)]
+    else:
+        attempts = [
+            ("FULL", ConnectionTcpFull, server_port),
+            ("OBFUSCATED", ConnectionTcpObfuscated, server_port),
+            ("OBFUSCATED_80", ConnectionTcpObfuscated, 80),
+            ("OBFUSCATED_5222", ConnectionTcpObfuscated, 5222),
+        ]
+        seen = set()
+        attempts = [
+            attempt
+            for attempt in attempts
+            if not ((attempt[1], attempt[2]) in seen or seen.add((attempt[1], attempt[2])))
+        ]
+    client = None
+    authorized = False
+    last_error = None
+    for label, connection, port in attempts:
+        attempt_session = StringSession(session_string) if session_string else SESSION
+        if session_string and port:
+            attempt_session.port = port
+        kwargs = {"connection": connection} if connection else {}
+        candidate = TelegramClient(
+            attempt_session,
+            api_id,
+            api_hash,
+            proxy=proxy,
+            connection_retries=1,
+            retry_delay=1,
+            timeout=10,
+            request_retries=2,
+            **kwargs,
+        )
+        print(f"CONNECTING {label}", flush=True)
+        try:
+            await asyncio.wait_for(candidate.connect(), timeout=25)
+            print(f"CONNECTED {label}", flush=True)
+            authorized = await asyncio.wait_for(candidate.is_user_authorized(), timeout=25)
+            print(f"SESSION_AUTHORIZED {authorized}", flush=True)
+            client = candidate
+            break
+        except Exception as exc:
+            last_error = exc
+            print(f"CONNECT_FAIL {label} {type(exc).__name__}", flush=True)
+            try:
+                await asyncio.wait_for(candidate.disconnect(), timeout=5)
+            except Exception:
+                pass
+    if client is None:
+        raise RuntimeError("CONNECT_TIMEOUT_ALL") from last_error
     if not authorized:
         if not phone:
             raise RuntimeError(f"SESSION_NOT_AUTHORIZED length={len(session_string)}")
