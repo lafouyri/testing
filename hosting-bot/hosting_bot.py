@@ -760,6 +760,7 @@ def bot_markup(meta, viewer_id):
         types.InlineKeyboardButton("اللوغ 📄", callback_data=f"logs:{bot_id}"),
     )
     markup.row(types.InlineKeyboardButton("حذف الملف 🗑️", callback_data=f"delete:{bot_id}"))
+    markup.row(types.InlineKeyboardButton("⬅️ رجوع", callback_data="files_menu"))
     return markup
 
 
