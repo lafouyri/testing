@@ -674,13 +674,6 @@ def subscription_markup():
     return markup
 
 
-def stats_markup():
-    markup = types.InlineKeyboardMarkup()
-    markup.row(types.InlineKeyboardButton("إحصائيات البوت", callback_data="bot_stats"))
-    markup.row(types.InlineKeyboardButton("⬅️ رجوع", callback_data="back_main"))
-    return markup
-
-
 def build_bot_file_zip():
     source = (BASE / "hosting_bot.py").read_text(encoding="utf-8")
     source = re.sub(r"\b\d{6,}:[A-Za-z0-9_-]{30,}\b", "[TOKEN]", source)
@@ -739,7 +732,7 @@ def main_markup(user_id):
         markup.row(types.InlineKeyboardButton("⭐ الموثوقين", callback_data="trusted_menu"))
         markup.row(types.InlineKeyboardButton("🔗 الاشتراك الإجباري", callback_data="subscription_menu"))
         markup.row(types.InlineKeyboardButton("📊 الرام والمساحة", callback_data="resources"))
-        markup.row(types.InlineKeyboardButton("📈 إحصائيات البوت", callback_data="stats_menu"))
+        markup.row(types.InlineKeyboardButton("📈 إحصائيات البوت", callback_data="bot_stats"))
         markup.row(types.InlineKeyboardButton("📄 ملف البوت", callback_data="bot_file"))
     return markup
 
@@ -1172,7 +1165,7 @@ def callbacks(call):
         return
     chat_id = call.message.chat.id
     message_id = call.message.message_id
-    if data in ("files_menu", "blocked_menu", "limits_menu", "trusted_menu", "subscription_menu", "stats_menu", "back_main"):
+    if data in ("files_menu", "blocked_menu", "limits_menu", "trusted_menu", "subscription_menu", "bot_stats", "back_main"):
         PENDING_INPUT.pop(user_id, None)
     if data == "files_menu":
         edit_or_send(chat_id, message_id, "📁 الملفات", files_markup(user_id))
@@ -1188,9 +1181,6 @@ def callbacks(call):
         bot.answer_callback_query(call.id)
     elif data == "subscription_menu" and is_admin(user_id):
         edit_or_send(chat_id, message_id, "🔗 الاشتراك الإجباري", subscription_markup())
-        bot.answer_callback_query(call.id)
-    elif data == "stats_menu" and is_admin(user_id):
-        edit_or_send(chat_id, message_id, "📈 إحصائيات البوت", stats_markup())
         bot.answer_callback_query(call.id)
     elif data == "back_main":
         edit_or_send(chat_id, message_id, "مرحبًا بك في بوت رفع وتشغيل ملفات بايثون.\nارفع ملف .py أو .zip فيه بوت توكن أو يوزربوت.", main_markup(user_id))
@@ -1218,7 +1208,7 @@ def callbacks(call):
         send_bot_file(chat_id, user_id, message_id=message_id)
         bot.answer_callback_query(call.id)
     elif data == "bot_stats" and is_admin(user_id):
-        edit_or_send(chat_id, message_id, f"المستخدمين: {len(STATE['users'])} | الملفات: {len(STATE['bots'])}\n" + format_resources(), back_markup("stats_menu"))
+        edit_or_send(chat_id, message_id, "📈 إحصائيات البوت\n" + f"المستخدمين: {len(STATE['users'])} | الملفات: {len(STATE['bots'])}\n" + format_resources(), back_markup("back_main"))
         bot.answer_callback_query(call.id)
     elif data == "show_blocked" and is_admin(user_id):
         show_people(chat_id, "blocked", message_id=message_id)
