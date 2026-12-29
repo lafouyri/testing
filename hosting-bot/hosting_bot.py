@@ -650,6 +650,7 @@ def limits_markup():
         types.InlineKeyboardButton("بلا حدود", callback_data="ask_unlimited"),
         types.InlineKeyboardButton("إلغاء بلا حدود", callback_data="ask_cancel_unlimited"),
     )
+    markup.row(types.InlineKeyboardButton("عرض بلا حدود", callback_data="show_unlimited"))
     markup.row(types.InlineKeyboardButton("⬅️ رجوع", callback_data="back_main"))
     return markup
 
@@ -710,13 +711,13 @@ def load_bot_file_sent():
     return {}
 
 
-def send_bot_file(chat_id, user_id):
+def send_bot_file(chat_id, user_id, message_id=None):
     raw = build_bot_file_zip()
     digest = hashlib.sha256(raw).hexdigest()
     with LOCK:
         sent = load_bot_file_sent()
         if sent.get(str(user_id)) == digest:
-            bot.send_message(chat_id, "راه فايت صيفطتها ليك")
+            edit_or_send(chat_id, message_id, "راه فايت صيفطتها ليك", back_markup("back_main"))
             return
     document = io.BytesIO(raw)
     document.name = "hosting-bot.zip"
@@ -743,24 +744,28 @@ def main_markup(user_id):
     return markup
 
 
-def bot_markup(meta, viewer_id):
+def bot_markup(meta, viewer_id, scope=None, page=0):
     markup = types.InlineKeyboardMarkup()
     bot_id = meta["id"]
+    suffix = f":{scope}:{page}:{bot_id}" if scope else f":{bot_id}"
     if meta["status"] == "pending" and is_admin(viewer_id):
         markup.row(
-            types.InlineKeyboardButton("قبول ✅", callback_data=f"accept:{bot_id}"),
-            types.InlineKeyboardButton("رفض ❌", callback_data=f"reject:{bot_id}"),
+            types.InlineKeyboardButton("قبول ✅", callback_data=f"accept{suffix}"),
+            types.InlineKeyboardButton("رفض ❌", callback_data=f"reject{suffix}"),
         )
     markup.row(
-        types.InlineKeyboardButton("تشغيل ▶️", callback_data=f"start:{bot_id}"),
-        types.InlineKeyboardButton("إيقاف ⏸️", callback_data=f"stop:{bot_id}"),
+        types.InlineKeyboardButton("تشغيل ▶️", callback_data=f"start{suffix}"),
+        types.InlineKeyboardButton("إيقاف ⏸️", callback_data=f"stop{suffix}"),
     )
     markup.row(
-        types.InlineKeyboardButton("إعادة تشغيل 🔄", callback_data=f"restart:{bot_id}"),
-        types.InlineKeyboardButton("اللوغ 📄", callback_data=f"logs:{bot_id}"),
+        types.InlineKeyboardButton("إعادة تشغيل 🔄", callback_data=f"restart{suffix}"),
+        types.InlineKeyboardButton("اللوغ 📄", callback_data=f"logs{suffix}"),
     )
-    markup.row(types.InlineKeyboardButton("حذف الملف 🗑️", callback_data=f"delete:{bot_id}"))
-    markup.row(types.InlineKeyboardButton("⬅️ رجوع", callback_data="files_menu"))
+    markup.row(types.InlineKeyboardButton("حذف الملف 🗑️", callback_data=f"delete{suffix}"))
+    if scope:
+        markup.row(types.InlineKeyboardButton("⬅️ رجوع للقائمة", callback_data=f"files_list:{scope}:{page}"))
+    else:
+        markup.row(types.InlineKeyboardButton("⬅️ رجوع", callback_data="files_menu"))
     return markup
 
 
@@ -768,21 +773,125 @@ def can_manage(user_id, meta):
     return is_admin(user_id) or meta["owner"] == user_id
 
 
-def show_bots(chat_id, user_id, all_bots=False):
-    bots = [m for m in STATE["bots"].values() if all_bots or m["owner"] == user_id]
+FILES_PER_PAGE = 10
+
+
+def edit_or_send(chat_id, message_id, text, markup):
+    if message_id:
+        try:
+            bot.edit_message_text(text, chat_id, message_id, reply_markup=markup)
+            return
+        except Exception as error:
+            if "not modified" in str(error).lower():
+                return
+    bot.send_message(chat_id, text, reply_markup=markup)
+
+
+def bots_for(user_id, scope):
+    return [m for m in STATE["bots"].values() if scope == "all" or m["owner"] == user_id]
+
+
+def files_list_view(user_id, scope, page):
+    bots = bots_for(user_id, scope)
+    pages = max(1, (len(bots) + FILES_PER_PAGE - 1) // FILES_PER_PAGE)
+    page = min(max(0, page), pages - 1)
+    markup = types.InlineKeyboardMarkup()
+    for meta in bots[page * FILES_PER_PAGE:(page + 1) * FILES_PER_PAGE]:
+        mark = "🟢" if is_running(meta["id"]) else "🔴"
+        markup.row(types.InlineKeyboardButton(f"{mark} {meta['name']}", callback_data=f"file_open:{scope}:{page}:{meta['id']}"))
+    if len(bots) > FILES_PER_PAGE:
+        nav = []
+        if page > 0:
+            nav.append(types.InlineKeyboardButton("◀️ Previous", callback_data=f"files_list:{scope}:{page - 1}"))
+        if page < pages - 1:
+            nav.append(types.InlineKeyboardButton("Next ▶️", callback_data=f"files_list:{scope}:{page + 1}"))
+        markup.row(*nav)
+    markup.row(types.InlineKeyboardButton("⬅️ رجوع", callback_data="files_back"))
+    title = "📁 كل الملفات" if scope == "all" else "📁 الملفات"
+    text = f"{title}: {len(bots)}"
+    if pages > 1:
+        text += f"\nصفحة {page + 1}/{pages}"
     if not bots:
-        bot.send_message(chat_id, "لا توجد ملفات.")
-        return
-    for meta in bots:
-        text = f"{meta['name']}\nالحالة: {status_text(meta)}"
-        if all_bots:
-            text += f"\nالمستخدم: {meta['owner']}"
-        bot.send_message(chat_id, text, reply_markup=bot_markup(meta, user_id))
+        text += "\nلا توجد ملفات."
+    return text, markup, page
 
 
-def ask_input(chat_id, user_id, action, prompt):
+def show_bots(chat_id, user_id, all_bots=False, page=0, message_id=None):
+    scope = "all" if all_bots else "own"
+    text, markup, page = files_list_view(user_id, scope, page)
+    edit_or_send(chat_id, message_id, text, markup)
+    return page
+
+
+PEOPLE_KINDS = {
+    "blocked": ("🚫 المحظورين", "🚫", "إلغاء حظر"),
+    "trusted": ("⭐ الموثوقين", "⭐", "إزالة موثوق"),
+    "unlimited": ("♾️ بلا حدود", "♾️", "إلغاء بلا حدود"),
+}
+
+
+def back_markup(callback_data):
+    markup = types.InlineKeyboardMarkup()
+    markup.row(types.InlineKeyboardButton("⬅️ رجوع", callback_data=callback_data))
+    return markup
+
+
+def people_list_view(kind, page):
+    title, mark, remove_label = PEOPLE_KINDS[kind]
+    people = list(STATE[kind])
+    pages = max(1, (len(people) + FILES_PER_PAGE - 1) // FILES_PER_PAGE)
+    page = min(max(0, page), pages - 1)
+    markup = types.InlineKeyboardMarkup()
+    for person_id in people[page * FILES_PER_PAGE:(page + 1) * FILES_PER_PAGE]:
+        markup.row(types.InlineKeyboardButton(f"{mark} {person_id}", callback_data=f"person_open:{kind}:{page}:{person_id}"))
+    if len(people) > FILES_PER_PAGE:
+        nav = []
+        if page > 0:
+            nav.append(types.InlineKeyboardButton("◀️ Previous", callback_data=f"people_list:{kind}:{page - 1}"))
+        if page < pages - 1:
+            nav.append(types.InlineKeyboardButton("Next ▶️", callback_data=f"people_list:{kind}:{page + 1}"))
+        markup.row(*nav)
+    markup.row(types.InlineKeyboardButton("⬅️ رجوع", callback_data=f"people_back:{kind}"))
+    text = f"{title}: {len(people)}"
+    if pages > 1:
+        text += f"\nصفحة {page + 1}/{pages}"
+    if not people:
+        text += "\nلا يوجد."
+    return text, markup, page
+
+
+def show_people(chat_id, kind, page=0, message_id=None):
+    text, markup, page = people_list_view(kind, page)
+    edit_or_send(chat_id, message_id, text, markup)
+    return page
+
+
+def person_view(kind, person_id, page):
+    title, mark, remove_label = PEOPLE_KINDS[kind]
+    markup = types.InlineKeyboardMarkup()
+    markup.row(types.InlineKeyboardButton(remove_label, callback_data=f"person_remove:{kind}:{page}:{person_id}"))
+    markup.row(types.InlineKeyboardButton("⬅️ رجوع للقائمة", callback_data=f"people_list:{kind}:{page}"))
+    return f"{title}\n{mark} {person_id}", markup
+
+
+def submenu_view(kind):
+    if kind == "blocked":
+        return "🚫 المحظورين", blocked_markup()
+    if kind == "trusted":
+        return "⭐ الموثوقين", trusted_markup()
+    return "♾️ الحدود", limits_markup()
+
+
+def bot_text(meta, scope=None):
+    text = f"{meta['name']}\nالحالة: {status_text(meta)}"
+    if scope == "all":
+        text += f"\nالمستخدم: {meta['owner']}"
+    return text
+
+
+def ask_input(chat_id, user_id, action, prompt, message_id=None, back_callback="back_main"):
     PENDING_INPUT[user_id] = action
-    bot.send_message(chat_id, prompt)
+    edit_or_send(chat_id, message_id, prompt, back_markup(back_callback))
 
 
 def handle_admin_input(message):
@@ -929,10 +1038,84 @@ def callbacks(call):
         bot.answer_callback_query(call.id, "تم حظرك من استخدام هذا البوت.")
         return
     if ":" in data:
-        action, bot_id = data.split(":", 1)
+        parts = data.split(":")
+        action = parts[0]
+        chat_id = call.message.chat.id
+        message_id = call.message.message_id
+        if action == "files_list" and len(parts) == 3 and parts[1] in ("own", "all"):
+            scope = parts[1]
+            if scope == "all" and not is_admin(user_id):
+                bot.answer_callback_query(call.id, "ليس لديك صلاحيات.")
+                return
+            try:
+                page = int(parts[2])
+            except Exception:
+                page = 0
+            show_bots(chat_id, user_id, all_bots=scope == "all", page=page, message_id=message_id)
+            bot.answer_callback_query(call.id)
+            return
+        if action in ("people_list", "people_back", "person_open", "person_remove"):
+            if not is_admin(user_id):
+                bot.answer_callback_query(call.id, "ليس لديك صلاحيات.")
+                return
+            kind = parts[1] if len(parts) > 1 else ""
+            if kind not in PEOPLE_KINDS:
+                bot.answer_callback_query(call.id, "ليس لديك صلاحيات.")
+                return
+            if action == "people_back":
+                PENDING_INPUT.pop(user_id, None)
+                text, markup = submenu_view(kind)
+                edit_or_send(chat_id, message_id, text, markup)
+                bot.answer_callback_query(call.id)
+                return
+            try:
+                page = int(parts[2])
+            except Exception:
+                page = 0
+            if action == "people_list":
+                show_people(chat_id, kind, page=page, message_id=message_id)
+                bot.answer_callback_query(call.id)
+                return
+            try:
+                person_id = int(parts[3])
+            except Exception:
+                bot.answer_callback_query(call.id, "ليس لديك صلاحيات.")
+                return
+            if action == "person_open":
+                text, markup = person_view(kind, person_id, page)
+                edit_or_send(chat_id, message_id, text, markup)
+                bot.answer_callback_query(call.id)
+                return
+            if person_id in STATE[kind]:
+                STATE[kind].remove(person_id)
+                save_state()
+            bot.answer_callback_query(call.id, "تمت الإزالة.")
+            show_people(chat_id, kind, page=page, message_id=message_id)
+            return
+        scope = None
+        page = 0
+        if len(parts) == 4 and parts[1] in ("own", "all"):
+            scope = parts[1]
+            try:
+                page = int(parts[2])
+            except Exception:
+                page = 0
+            bot_id = parts[3]
+        elif len(parts) == 2:
+            bot_id = parts[1]
+        else:
+            bot.answer_callback_query(call.id, "ما عندكش صلاحية على هاد الملف.")
+            return
+        if scope == "all" and not is_admin(user_id):
+            bot.answer_callback_query(call.id, "ليس لديك صلاحيات.")
+            return
         meta = bot_meta(bot_id)
         if not meta or not can_manage(user_id, meta):
             bot.answer_callback_query(call.id, "ما عندكش صلاحية على هاد الملف.")
+            return
+        if action == "file_open":
+            edit_or_send(chat_id, message_id, bot_text(meta, scope), bot_markup(meta, user_id, scope, page))
+            bot.answer_callback_query(call.id)
             return
         if action in ("accept", "reject"):
             if not is_admin(user_id):
@@ -950,6 +1133,7 @@ def callbacks(call):
                 save_state()
                 bot.answer_callback_query(call.id, "❌ تم رفض الملف.")
                 bot.send_message(meta["owner"], f"❌ تم رفض ملفك {meta['name']} من قبل المشرف.")
+            edit_or_send(chat_id, message_id, bot_text(meta, scope), bot_markup(meta, user_id, scope, page))
             return
         if action == "start":
             ok, text = start_bot(bot_id)
@@ -966,8 +1150,9 @@ def callbacks(call):
         elif action == "logs":
             log_path = bot_dir(meta["owner"], bot_id) / "log.txt"
             text = log_path.read_text(encoding="utf-8", errors="ignore")[-3500:] if log_path.exists() else ""
-            bot.send_message(call.message.chat.id, redact(text) or "اللوغ خاوي.")
+            bot.send_message(chat_id, redact(text) or "اللوغ خاوي.")
             bot.answer_callback_query(call.id)
+            return
         elif action == "delete":
             stop_bot(bot_id)
             shutil.rmtree(bot_dir(meta["owner"], bot_id), ignore_errors=True)
@@ -975,57 +1160,84 @@ def callbacks(call):
                 STATE["bots"].pop(bot_id, None)
                 save_state()
             bot.answer_callback_query(call.id, "تم حذف الملف من الاستضافة.")
+            if scope:
+                show_bots(chat_id, user_id, all_bots=scope == "all", page=page, message_id=message_id)
+            else:
+                edit_or_send(chat_id, message_id, "📁 الملفات", files_markup(user_id))
+            return
+        else:
+            bot.answer_callback_query(call.id, "ما عندكش صلاحية على هاد الملف.")
+            return
+        edit_or_send(chat_id, message_id, bot_text(meta, scope), bot_markup(meta, user_id, scope, page))
         return
+    chat_id = call.message.chat.id
+    message_id = call.message.message_id
+    if data in ("files_menu", "blocked_menu", "limits_menu", "trusted_menu", "subscription_menu", "stats_menu", "back_main"):
+        PENDING_INPUT.pop(user_id, None)
     if data == "files_menu":
-        bot.send_message(call.message.chat.id, "📁 الملفات", reply_markup=files_markup(user_id))
+        edit_or_send(chat_id, message_id, "📁 الملفات", files_markup(user_id))
         bot.answer_callback_query(call.id)
     elif data == "blocked_menu" and is_admin(user_id):
-        bot.send_message(call.message.chat.id, "🚫 المحظورين", reply_markup=blocked_markup())
+        edit_or_send(chat_id, message_id, "🚫 المحظورين", blocked_markup())
         bot.answer_callback_query(call.id)
     elif data == "limits_menu" and is_admin(user_id):
-        bot.send_message(call.message.chat.id, "♾️ الحدود", reply_markup=limits_markup())
+        edit_or_send(chat_id, message_id, "♾️ الحدود", limits_markup())
         bot.answer_callback_query(call.id)
     elif data == "trusted_menu" and is_admin(user_id):
-        bot.send_message(call.message.chat.id, "⭐ الموثوقين", reply_markup=trusted_markup())
+        edit_or_send(chat_id, message_id, "⭐ الموثوقين", trusted_markup())
         bot.answer_callback_query(call.id)
     elif data == "subscription_menu" and is_admin(user_id):
-        bot.send_message(call.message.chat.id, "🔗 الاشتراك الإجباري", reply_markup=subscription_markup())
+        edit_or_send(chat_id, message_id, "🔗 الاشتراك الإجباري", subscription_markup())
         bot.answer_callback_query(call.id)
     elif data == "stats_menu" and is_admin(user_id):
-        bot.send_message(call.message.chat.id, "📈 إحصائيات البوت", reply_markup=stats_markup())
+        edit_or_send(chat_id, message_id, "📈 إحصائيات البوت", stats_markup())
         bot.answer_callback_query(call.id)
     elif data == "back_main":
-        bot.send_message(call.message.chat.id, "مرحبًا بك في بوت رفع وتشغيل ملفات بايثون.\nارفع ملف .py أو .zip فيه بوت توكن أو يوزربوت.", reply_markup=main_markup(user_id))
+        edit_or_send(chat_id, message_id, "مرحبًا بك في بوت رفع وتشغيل ملفات بايثون.\nارفع ملف .py أو .zip فيه بوت توكن أو يوزربوت.", main_markup(user_id))
         bot.answer_callback_query(call.id)
     elif data == "upload":
-        bot.send_message(call.message.chat.id, "ارسل الملف الآن (.py أو .zip).")
+        edit_or_send(chat_id, message_id, "ارسل الملف الآن (.py أو .zip).", back_markup("files_back"))
+        bot.answer_callback_query(call.id)
     elif data == "files_count":
         own = [m for m in STATE["bots"].values() if m["owner"] == user_id]
         bot.answer_callback_query(call.id, f"عدد الملفات المرفوعة: {len(own)}")
     elif data == "show_files":
-        show_bots(call.message.chat.id, user_id)
+        show_bots(chat_id, user_id, message_id=message_id)
+        bot.answer_callback_query(call.id)
     elif data == "show_all" and is_admin(user_id):
-        show_bots(call.message.chat.id, user_id, all_bots=True)
+        show_bots(chat_id, user_id, all_bots=True, message_id=message_id)
+        bot.answer_callback_query(call.id)
+    elif data == "files_back":
+        PENDING_INPUT.pop(user_id, None)
+        edit_or_send(chat_id, message_id, "📁 الملفات", files_markup(user_id))
+        bot.answer_callback_query(call.id)
     elif data == "resources" and is_admin(user_id):
-        bot.send_message(call.message.chat.id, "📊 الرام والمساحة\n" + format_resources() + "\nملاحظة: الرام والمساحة ما كيتصفروش من البوت. الرام كتخوى ملي توقف البوتات، والمساحة ملي تحذف الملفات.")
+        edit_or_send(chat_id, message_id, "📊 الرام والمساحة\n" + format_resources() + "\nملاحظة: الرام والمساحة ما كيتصفروش من البوت. الرام كتخوى ملي توقف البوتات، والمساحة ملي تحذف الملفات.", back_markup("back_main"))
         bot.answer_callback_query(call.id)
     elif data == "bot_file" and is_admin(user_id):
-        send_bot_file(call.message.chat.id, user_id)
+        send_bot_file(chat_id, user_id, message_id=message_id)
         bot.answer_callback_query(call.id)
     elif data == "bot_stats" and is_admin(user_id):
-        bot.send_message(call.message.chat.id, f"المستخدمين: {len(STATE['users'])} | الملفات: {len(STATE['bots'])}\n" + format_resources())
+        edit_or_send(chat_id, message_id, f"المستخدمين: {len(STATE['users'])} | الملفات: {len(STATE['bots'])}\n" + format_resources(), back_markup("stats_menu"))
         bot.answer_callback_query(call.id)
     elif data == "show_blocked" and is_admin(user_id):
-        bot.send_message(call.message.chat.id, "المحظورون:\n" + ("\n".join(map(str, STATE["blocked"])) or "لا يوجد"))
+        show_people(chat_id, "blocked", message_id=message_id)
+        bot.answer_callback_query(call.id)
     elif data == "show_trusted" and is_admin(user_id):
-        bot.send_message(call.message.chat.id, "الموثوقون:\n" + ("\n".join(map(str, STATE["trusted"])) or "لا يوجد"))
+        show_people(chat_id, "trusted", message_id=message_id)
+        bot.answer_callback_query(call.id)
+    elif data == "show_unlimited" and is_admin(user_id):
+        show_people(chat_id, "unlimited", message_id=message_id)
+        bot.answer_callback_query(call.id)
     elif data == "clear_blocked" and is_admin(user_id):
         STATE["blocked"] = []
         save_state()
+        edit_or_send(chat_id, message_id, "🚫 المحظورين", blocked_markup())
         bot.answer_callback_query(call.id, "تم مسح قائمة المحظورين.")
     elif data == "delete_subscription" and is_admin(user_id):
         STATE["required_channel"] = None
         save_state()
+        edit_or_send(chat_id, message_id, "🔗 الاشتراك الإجباري", subscription_markup())
         bot.answer_callback_query(call.id, "تم مسح قناة الاشتراك الإجباري.")
     elif data.startswith("ask_") and is_admin(user_id):
         action = data[4:]
@@ -1038,7 +1250,20 @@ def callbacks(call):
             "remove_trusted": "يرجى إرسال معرف المستخدم الذي تريد إزالته من الموثوقين.",
             "subscription": "أرسل معرف أو رابط القناة (@channel).",
         }
-        ask_input(call.message.chat.id, user_id, action, prompts[action])
+        backs = {
+            "block": "blocked_menu",
+            "unblock": "blocked_menu",
+            "unlimited": "limits_menu",
+            "cancel_unlimited": "limits_menu",
+            "trusted": "trusted_menu",
+            "remove_trusted": "trusted_menu",
+            "subscription": "subscription_menu",
+        }
+        if action in prompts:
+            ask_input(chat_id, user_id, action, prompts[action], message_id=message_id, back_callback=backs[action])
+            bot.answer_callback_query(call.id)
+        else:
+            bot.answer_callback_query(call.id, "ليس لديك صلاحيات لتنفيذ هذا الأمر.")
     else:
         bot.answer_callback_query(call.id, "ليس لديك صلاحيات لتنفيذ هذا الأمر.")
 
