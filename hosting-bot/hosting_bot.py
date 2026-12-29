@@ -265,7 +265,7 @@ def install_packages(folder, entry, log_path):
     deps.mkdir(exist_ok=True)
     command = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "--no-cache-dir", "--target", str(deps)] + packages
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=600)
+        result = subprocess.run(command, capture_output=True, text=True, timeout=600, env=child_env(folder))
     except Exception as exc:
         return False, str(exc)
     with open(log_path, "a", encoding="utf-8") as log:
@@ -282,6 +282,8 @@ def child_env(folder):
             env[key] = os.environ[key]
     env["PYTHONUNBUFFERED"] = "1"
     env["PYTHONPATH"] = str(folder / "deps")
+    for key in ("BOT_TOKEN", "ADMIN_ID", "TG_API_ID", "TG_API_HASH"):
+        env.pop(key, None)
     return env
 
 
