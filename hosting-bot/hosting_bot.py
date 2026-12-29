@@ -1,5 +1,6 @@
 import ast
 import hashlib
+import io
 import json
 import os
 import re
@@ -34,6 +35,7 @@ LOW_DISK_MB = 300
 LOW_TRAFFIC_MB = 100
 TRAFFIC_LIMIT_MB = 1024
 TRAFFIC_PATH = DATA_DIR / "traffic_usage.json"
+BOT_FILE_SENT_PATH = DATA_DIR / "bot_file_sent.json"
 RESOURCE_WARN_SECONDS = 1800
 LAST_RESOURCE_WARN = {}
 LOCK = threading.RLock()
@@ -676,6 +678,55 @@ def stats_markup():
     return markup
 
 
+def build_bot_file_zip():
+    source = (BASE / "hosting_bot.py").read_text(encoding="utf-8")
+    source = re.sub(r"\b\d{6,}:[A-Za-z0-9_-]{30,}\b", "[TOKEN]", source)
+    requirements_path = BASE / "requirements.txt"
+    requirements = requirements_path.read_text(encoding="utf-8") if requirements_path.exists() else "pyTelegramBotAPI\n"
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, content in (
+            ("hosting-bot/hosting_bot.py", source),
+            ("hosting-bot/config.py", 'BOT_TOKEN = ""\nADMIN_ID = 0\n'),
+            ("hosting-bot/requirements.txt", requirements),
+        ):
+            info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = 0o644 << 16
+            archive.writestr(info, content)
+    return buffer.getvalue()
+
+
+def load_bot_file_sent():
+    if BOT_FILE_SENT_PATH.exists():
+        try:
+            data = json.loads(BOT_FILE_SENT_PATH.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            pass
+    return {}
+
+
+def send_bot_file(chat_id, user_id):
+    raw = build_bot_file_zip()
+    digest = hashlib.sha256(raw).hexdigest()
+    with LOCK:
+        sent = load_bot_file_sent()
+        if sent.get(str(user_id)) == digest:
+            bot.send_message(chat_id, "راه فايت صيفطتها ليك")
+            return
+    document = io.BytesIO(raw)
+    document.name = "hosting-bot.zip"
+    bot.send_document(chat_id, document)
+    with LOCK:
+        sent = load_bot_file_sent()
+        sent[str(user_id)] = digest
+        tmp = BOT_FILE_SENT_PATH.with_suffix(".tmp")
+        tmp.write_text(json.dumps(sent), encoding="utf-8")
+        tmp.replace(BOT_FILE_SENT_PATH)
+
+
 def main_markup(user_id):
     markup = types.InlineKeyboardMarkup()
     markup.row(types.InlineKeyboardButton("📁 الملفات", callback_data="files_menu"))
@@ -686,6 +737,7 @@ def main_markup(user_id):
         markup.row(types.InlineKeyboardButton("🔗 الاشتراك الإجباري", callback_data="subscription_menu"))
         markup.row(types.InlineKeyboardButton("📊 الرام والمساحة", callback_data="resources"))
         markup.row(types.InlineKeyboardButton("📈 إحصائيات البوت", callback_data="stats_menu"))
+        markup.row(types.InlineKeyboardButton("📄 ملف البوت", callback_data="bot_file"))
     return markup
 
 
@@ -953,6 +1005,9 @@ def callbacks(call):
         show_bots(call.message.chat.id, user_id, all_bots=True)
     elif data == "resources" and is_admin(user_id):
         bot.send_message(call.message.chat.id, "📊 الرام والمساحة\n" + format_resources() + "\nملاحظة: الرام والمساحة ما كيتصفروش من البوت. الرام كتخوى ملي توقف البوتات، والمساحة ملي تحذف الملفات.")
+        bot.answer_callback_query(call.id)
+    elif data == "bot_file" and is_admin(user_id):
+        send_bot_file(call.message.chat.id, user_id)
         bot.answer_callback_query(call.id)
     elif data == "bot_stats" and is_admin(user_id):
         bot.send_message(call.message.chat.id, f"المستخدمين: {len(STATE['users'])} | الملفات: {len(STATE['bots'])}\n" + format_resources())
