@@ -952,7 +952,7 @@ def callbacks(call):
     elif data == "show_all" and is_admin(user_id):
         show_bots(call.message.chat.id, user_id, all_bots=True)
     elif data == "resources" and is_admin(user_id):
-        bot.send_message(call.message.chat.id, "📊 الرام والمساحة\n" + format_resources())
+        bot.send_message(call.message.chat.id, "📊 الرام والمساحة\n" + format_resources() + "\nملاحظة: الرام والمساحة ما كيتصفروش من البوت. الرام كتخوى ملي توقف البوتات، والمساحة ملي تحذف الملفات.")
         bot.answer_callback_query(call.id)
     elif data == "bot_stats" and is_admin(user_id):
         bot.send_message(call.message.chat.id, f"المستخدمين: {len(STATE['users'])} | الملفات: {len(STATE['bots'])}\n" + format_resources())
