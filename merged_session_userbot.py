@@ -22,8 +22,21 @@ try:
 except Exception:
     API_ID = 0
     API_HASH = ""
-API_ID = int(os.environ.get("TG_API_ID") or API_ID or 0)
-API_HASH = os.environ.get("TG_API_HASH") or API_HASH or ""
+def clean_value(value) -> str:
+    text = "" if value is None else str(value)
+    text = "".join(text.split())
+    while len(text) >= 2 and text[0] == text[-1] and text[0] in ("'", '"'):
+        text = "".join(text[1:-1].split())
+    return text.strip("'\"")
+
+
+def clean_api_id(value) -> int:
+    digits = "".join(ch for ch in clean_value(value) if ch.isdigit())
+    return int(digits) if digits else 0
+
+
+API_ID = clean_api_id(os.environ.get("TG_API_ID")) or clean_api_id(API_ID)
+API_HASH = clean_value(os.environ.get("TG_API_HASH")) or clean_value(API_HASH)
 BASE = Path(__file__).resolve().parent
 DATA_DIR = Path("/data/merged-session-userbot") if Path("/data").is_dir() and os.access("/data", os.W_OK) else BASE
 try:
@@ -136,10 +149,11 @@ def save_store():
 
 
 def load_token():
-    if os.environ.get("BOT_TOKEN"):
-        return os.environ["BOT_TOKEN"].strip()
+    token = clean_value(os.environ.get("BOT_TOKEN"))
+    if token:
+        return token
     try:
-        return TOKEN_PATH.read_text(encoding="utf-8").strip()
+        return clean_value(TOKEN_PATH.read_text(encoding="utf-8"))
     except Exception:
         return ""
 
@@ -1643,7 +1657,7 @@ async def main():
     token = load_token()
     print(f"DATA_DIR {DATA_DIR}", flush=True)
     print(f"BOT_TOKEN_SET {bool(token)} LENGTH {len(token)}", flush=True)
-    print(f"TG_API_ID_SET {bool(API_ID)} TG_API_HASH_SET {bool(API_HASH)} LENGTH {len(API_HASH)}", flush=True)
+    print(f"TG_API_ID_SET {bool(API_ID)} DIGITS {len(str(API_ID)) if API_ID else 0} TG_API_HASH_SET {bool(API_HASH)} LENGTH {len(API_HASH)}", flush=True)
     if not token:
         print("BOT_TOKEN_MISSING add BOT_TOKEN in FadeHost environment variables", flush=True)
         return
