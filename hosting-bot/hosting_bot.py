@@ -1049,7 +1049,22 @@ def pending_handler(message):
         handle_admin_input(message)
 
 
+def setup_menu():
+    try:
+        bot.set_my_commands([types.BotCommand("start", "فتح اللوحة الرئيسية")])
+        print("menu commands set", flush=True)
+    except Exception as error:
+        print(f"menu commands failed {type(error).__name__}", flush=True)
+    try:
+        if hasattr(bot, "set_chat_menu_button") and hasattr(types, "MenuButtonCommands"):
+            bot.set_chat_menu_button(menu_button=types.MenuButtonCommands())
+            print("menu button set", flush=True)
+    except Exception as error:
+        print(f"menu button failed {type(error).__name__}", flush=True)
+
+
 if __name__ == "__main__":
+    setup_menu()
     threading.Thread(target=monitor_loop, daemon=True).start()
     for meta in list(STATE["bots"].values()):
         if meta.get("desired") and meta.get("status") == "approved":
